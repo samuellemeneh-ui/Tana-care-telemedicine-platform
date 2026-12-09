@@ -3,40 +3,36 @@
 ## Test Types
 
 ### Unit Tests
-Testing individual functions and components:
+Testing individual functions and domain logic (`tests/unit/*.test.ts`):
 \`\`\`bash
 npm run test:unit
 \`\`\`
 
 **Test Coverage Areas:**
-- API utilities (doctors, appointments, etc.)
-- Form validation
-- Date/time calculations
-- Authentication logic
+- Addis Ababa (`Africa/Addis_Ababa`, UTC+03:00) booking conversion, slot computation, and lifecycle transitions (`tests/unit/booking.test.ts`)
+- Locale/theme resolution and preference persistence (`tests/unit/preferences.test.ts`)
 
-### Integration Tests
-Testing feature workflows:
+### Row-Level Security (RLS) Tests
+Verifying Supabase PostgreSQL RLS enforcement against a live project (`tests/rls/*.test.ts`):
 \`\`\`bash
-npm run test:integration
+npm run test:rls
 \`\`\`
 
 **Test Scenarios:**
-- User signup and email verification
-- Doctor profile creation
-- Appointment booking workflow
-- Doctor search and filtering
-- Review submission
+- Anonymous users cannot query `users`, `appointments`, `medical_history`, or `prescriptions`, nor execute `SECURITY DEFINER` RLS helpers (`tests/rls/anon-rls.test.ts`)
+- Cross-patient isolation (Patient A cannot read Patient B's appointments, medical history, or prescriptions), doctor-patient scoping, and privilege escalation prevention (`tests/rls/rls.test.ts`, requires `RLS_PATIENT_A_*`, `RLS_PATIENT_B_*`, `RLS_DOCTOR_*` in `.env.local`)
+
+### Internationalization (i18n) Check
+Verifying key symmetry across `en`, `am`, and `om` and ensuring zero hardcoded UI strings:
+\`\`\`bash
+npm run i18n:check
+\`\`\`
 
 ### End-to-End Tests
-Full user journey testing:
+Smoke & UI verification with Playwright (`tests/e2e/`):
 \`\`\`bash
 npm run test:e2e
 \`\`\`
-
-**Test Flows:**
-- Patient: Sign up → Search doctors → Book appointment
-- Doctor: Sign up → Create profile → Manage availability
-- Admin: Verify doctors → View stats
 
 ## Manual Testing Checklist
 

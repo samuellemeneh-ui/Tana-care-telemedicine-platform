@@ -1,16 +1,14 @@
+import createNextIntlPlugin from "next-intl/plugin"
+
+const withNextIntl = createNextIntlPlugin("./i18n/request.ts")
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  eslint: {
-    ignoreDuringBuilds: true,
-  },
-  typescript: {
-    ignoreBuildErrors: true,
-  },
   images: {
     remotePatterns: [
       {
-        protocol: 'https',
-        hostname: '**',
+        protocol: "https",
+        hostname: "**",
       },
     ],
     unoptimized: true,
@@ -18,18 +16,17 @@ const nextConfig = {
   headers: async () => {
     return [
       {
-        source: '/api/:path*',
+        source: "/api/:path*",
         headers: [
           {
-            key: 'Cache-Control',
-            value: 'public, max-age=60, s-maxage=120',
+            key: "Cache-Control",
+            value: "no-store",
           },
         ],
       },
-    ];
+    ]
   },
-  // Optimize production builds
   productionBrowserSourceMaps: false,
-};
+}
 
-export default nextConfig;
+export default withNextIntl(nextConfig)

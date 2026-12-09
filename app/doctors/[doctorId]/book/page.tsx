@@ -1,209 +1,316 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import Link from "next/link"
 import { useParams, useRouter } from "next/navigation"
+import { useLocale, useTranslations } from "next-intl"
+import { CalendarX2 } from "lucide-react"
 import { createClient } from "@/lib/supabase/client"
+import { PageHeader } from "@/components/ui/page-header"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
+import { Textarea } from "@/components/ui/textarea"
+import { FormField } from "@/components/ui/form-field"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { APPOINTMENT_TYPES } from "@/lib/constants"
+import { Avatar, AvatarFallback, getInitials } from "@/components/ui/avatar"
+import { Badge } from "@/components/ui/badge"
+import { EmptyState } from "@/components/ui/empty-state"
+import { ErrorState } from "@/components/ui/error-state"
+import { Skeleton } from "@/components/ui/skeleton"
+import { toast } from "@/components/ui/sonner"
+import { APPOINTMENT_TYPES, SPECIALIZATION_KEY_MAP } from "@/lib/constants"
+import { formatAppointmentTime, formatEtbCurrency } from "@/lib/format"
 import { getAvailableSlotsAction, createAppointmentAction } from "@/lib/api/appointments-actions"
+
+interface BookableDoctor {
+  id: string
+  specialization: string | null
+  consultation_fee_birr: number | null
+  first_name: string | null
+  last_name: string | null
+}
+
+interface TimeSlot {
+  start_time: string
+  end_time: string
+}
 
 export default function BookAppointmentPage() {
   const params = useParams()
   const router = useRouter()
+  const locale = useLocale()
   const doctorId = params.doctorId as string
 
-  const [doctor, setDoctor] = useState<any>(null)
+  const t = useTranslations("doctors")
+  const tCommon = useTranslations("common")
+  const tSpec = useTranslations("specializations")
+  const tAppt = useTranslations("appointments")
+  const tValidation = useTranslations("validation")
+  const tErrors = useTranslations("errors")
+
+  const [doctor, setDoctor] = useState<BookableDoctor | null>(null)
   const [appointmentDate, setAppointmentDate] = useState("")
   const [appointmentType, setAppointmentType] = useState("video")
   const [selectedSlot, setSelectedSlot] = useState("")
   const [reason, setReason] = useState("")
-  const [availableSlots, setAvailableSlots] = useState<any[]>([])
+  const [availableSlots, setAvailableSlots] = useState<TimeSlot[]>([])
+  const [isLoadingSlots, setIsLoadingSlots] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [isBooking, setIsBooking] = useState(false)
   const [message, setMessage] = useState("")
-  const [userId, setUserId] = useState("")
+  const [isSuccessMessage, setIsSuccessMessage] = useState(false)
 
   useEffect(() => {
     const loadDoctor = async () => {
-      const supabase = createClient()
-      const {
-        data: { user },
-      } = await supabase.auth.getUser()
+      try {
+        const supabase = createClient()
+        const {
+          data: { user },
+        } = await supabase.auth.getUser()
 
-      if (!user) {
-        router.push("/auth/login")
-        return
+        if (!user) {
+          router.push("/auth/login")
+          return
+        }
+
+        const { data: doctorData, error } = await supabase
+          .from("public_doctor_profiles")
+          .select("id,specialization,consultation_fee_birr,first_name,last_name")
+          .eq("id", doctorId)
+          .maybeSingle()
+
+        if (error) throw error
+        if (doctorData) {
+          setDoctor(doctorData as BookableDoctor)
+        }
+      } catch (err) {
+        setLoadError(err instanceof Error ? err.message : tErrors("loadDoctorDetailsFailed"))
+      } finally {
+        setIsLoading(false)
       }
-
-      setUserId(user.id)
-
-      const { data: doctorData } = await supabase
-        .from("doctors")
-        .select("*,users:user_id(*)")
-        .eq("id", doctorId)
-        .single()
-
-      if (doctorData) {
-        setDoctor(doctorData)
-      }
-      setIsLoading(false)
     }
 
-    loadDoctor()
-  }, [doctorId, router])
+    void loadDoctor()
+  }, [doctorId, router, tErrors])
 
   useEffect(() => {
     const loadSlots = async () => {
       if (!appointmentDate) return
-
-      const slots = await getAvailableSlotsAction(doctorId, appointmentDate)
-      setAvailableSlots(slots)
-      setSelectedSlot("")
+      setIsLoadingSlots(true)
+      try {
+        const slots = await getAvailableSlotsAction(doctorId, appointmentDate)
+        setAvailableSlots(slots)
+        setSelectedSlot("")
+      } catch {
+        setAvailableSlots([])
+      } finally {
+        setIsLoadingSlots(false)
+      }
     }
 
-    loadSlots()
+    void loadSlots()
   }, [appointmentDate, doctorId])
 
   const handleBook = async () => {
-    if (!selectedSlot || !appointmentDate || !reason) {
-      setMessage("Please fill in all required fields")
+    if (!doctor || !selectedSlot || !appointmentDate || !reason.trim()) {
+      setIsSuccessMessage(false)
+      setMessage(tValidation("fillAllFields"))
       return
     }
 
     setIsBooking(true)
     setMessage("")
+    setIsSuccessMessage(false)
 
     try {
-      const appointment = await createAppointmentAction({
-        patient_id: userId,
+      await createAppointmentAction({
         doctor_id: doctorId,
         appointment_date: appointmentDate,
         start_time: selectedSlot,
-        end_time: new Date(new Date(`${appointmentDate}T${selectedSlot}`).getTime() + 30 * 60000)
-          .toTimeString()
-          .slice(0, 5),
         appointment_type: appointmentType as "video" | "audio" | "chat",
-        reason_for_visit: reason,
-        cost_birr: doctor.consultation_fee_birr,
-        status: "scheduled",
-        payment_status: "pending",
+        reason_for_visit: reason.trim(),
       })
 
-      setMessage("Appointment booked successfully!")
+      const successMsg = t("bookingSuccess")
+      toast.success(successMsg)
+      setIsSuccessMessage(true)
+      setMessage(successMsg)
       setTimeout(() => {
         router.push("/dashboard/appointments")
-      }, 2000)
+      }, 1500)
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Failed to book appointment")
+      const msg = error instanceof Error ? error.message : tErrors("bookAppointmentFailed")
+      setIsSuccessMessage(false)
+      setMessage(msg)
+      toast.error(msg)
     } finally {
       setIsBooking(false)
     }
   }
 
-  if (isLoading) return <div>Loading...</div>
+  if (isLoading) {
+    return (
+      <div className="max-w-2xl mx-auto space-y-6">
+        <Skeleton className="h-10 w-56" />
+        <Skeleton className="h-96 w-full rounded-xl" />
+      </div>
+    )
+  }
+
+  if (loadError) {
+    return <ErrorState title={t("loadErrorTitle")} message={loadError} />
+  }
 
   if (!doctor) {
-    return <div>Doctor not found</div>
+    return (
+      <EmptyState
+        icon={CalendarX2}
+        title={t("doctorNotFoundTitle")}
+        description={t("doctorNotFoundDesc")}
+        action={
+          <Button asChild variant="outline">
+            <Link href="/doctors">{t("browseVerified")}</Link>
+          </Button>
+        }
+      />
+    )
   }
+
+  const doctorName = [doctor.first_name, doctor.last_name].filter(Boolean).join(" ")
+  const specKey = doctor.specialization ? SPECIALIZATION_KEY_MAP[doctor.specialization] : undefined
+  const specLabel = specKey ? tSpec(specKey) : doctor.specialization || tSpec("generalPractitioner")
 
   return (
     <div className="max-w-2xl mx-auto space-y-6">
-      <div>
-        <h1 className="text-3xl font-bold mb-2">Book Appointment</h1>
-        <p className="text-muted-foreground">
-          Dr. {doctor.users.last_name} - {doctor.specialization}
-        </p>
-      </div>
+      <PageHeader
+        title={t("bookTitle")}
+        description={t("bookDescription")}
+        backHref="/doctors"
+        backLabel={tCommon("backToDoctors")}
+      />
+
+      <Card>
+        <CardContent className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <Avatar size="lg">
+              <AvatarFallback>{getInitials(doctorName)}</AvatarFallback>
+            </Avatar>
+            <div className="min-w-0">
+              <h2 className="text-lg font-semibold truncate">{t("doctorTitlePrefix", { name: doctorName })}</h2>
+              <p className="text-sm text-secondary font-medium">{specLabel}</p>
+            </div>
+          </div>
+          <Badge variant="outline">{formatEtbCurrency(doctor.consultation_fee_birr, locale)}</Badge>
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>
-          <CardTitle>Appointment Details</CardTitle>
-          <CardDescription>Select your preferred date, time, and consultation type</CardDescription>
+          <CardTitle>{t("appointmentDetailsTitle")}</CardTitle>
+          <CardDescription>{t("appointmentDetailsDesc")}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label>Appointment Date</Label>
-              <Input
-                type="date"
-                value={appointmentDate}
-                onChange={(e) => setAppointmentDate(e.target.value)}
-                min={new Date().toISOString().split("T")[0]}
-                disabled={isBooking}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label>Consultation Type</Label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Input
+              id="appointment-date"
+              label={t("appointmentDateLabel")}
+              type="date"
+              value={appointmentDate}
+              onChange={(e) => setAppointmentDate(e.target.value)}
+              min={new Date().toISOString().split("T")[0]}
+              disabled={isBooking}
+            />
+            <FormField id="consultation-type" label={t("consultationTypeLabel")}>
               <Select value={appointmentType} onValueChange={setAppointmentType}>
-                <SelectTrigger disabled={isBooking}>
+                <SelectTrigger id="consultation-type" disabled={isBooking}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   {APPOINTMENT_TYPES.map((type) => (
                     <SelectItem key={type.id} value={type.id}>
-                      {type.label}
+                      {tAppt(`types.${type.labelKey}`)}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
-            </div>
+            </FormField>
           </div>
 
-          {availableSlots.length > 0 && (
+          {appointmentDate && (
             <div className="space-y-2">
-              <Label>Available Time Slots</Label>
-              <div className="grid grid-cols-4 gap-2">
-                {availableSlots.map((slot) => (
-                  <Button
-                    key={slot.start_time}
-                    variant={selectedSlot === slot.start_time ? "default" : "outline"}
-                    className="text-sm"
-                    onClick={() => setSelectedSlot(slot.start_time)}
-                    disabled={isBooking}
-                  >
-                    {slot.start_time}
-                  </Button>
-                ))}
-              </div>
+              <p className="text-sm font-medium text-foreground">{t("availableSlotsLabel")}</p>
+              {isLoadingSlots ? (
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                  <Skeleton className="h-11 w-full" />
+                  <Skeleton className="h-11 w-full" />
+                  <Skeleton className="h-11 w-full" />
+                  <Skeleton className="h-11 w-full" />
+                </div>
+              ) : availableSlots.length > 0 ? (
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                  {availableSlots.map((slot) => (
+                    <Button
+                      key={slot.start_time}
+                      type="button"
+                      variant={selectedSlot === slot.start_time ? "secondary" : "outline"}
+                      onClick={() => setSelectedSlot(slot.start_time)}
+                      disabled={isBooking}
+                    >
+                      {formatAppointmentTime(appointmentDate, slot.start_time, locale)}
+                    </Button>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-sm text-muted-foreground rounded-lg border border-dashed border-border p-4">
+                  {t("noSlotsForDate", { date: appointmentDate })}
+                </p>
+              )}
             </div>
           )}
 
-          <div className="space-y-2">
-            <Label>Reason for Visit</Label>
-            <textarea
-              className="w-full p-3 border border-border rounded-md"
-              rows={4}
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              placeholder="Describe your symptoms or reason for consultation"
-              disabled={isBooking}
-            />
-          </div>
+          <Textarea
+            id="reason-for-visit"
+            label={t("reasonLabel")}
+            rows={4}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder={t("reasonPlaceholder")}
+            disabled={isBooking}
+          />
 
-          <div className="bg-muted p-4 rounded-lg">
-            <p className="text-sm font-semibold">Consultation Fee</p>
-            <p className="text-2xl font-bold text-primary">Br {doctor.consultation_fee_birr}</p>
-            <p className="text-xs text-muted-foreground mt-1">Payment required to confirm booking</p>
+          <div className="bg-muted/70 border border-border p-4 rounded-xl flex items-center justify-between gap-4">
+            <div>
+              <p className="text-sm font-semibold text-foreground">{t("consultationFee")}</p>
+              <p className="text-xs text-muted-foreground">{t("paymentRequiredNote")}</p>
+            </div>
+            <p className="text-2xl font-bold text-primary">{formatEtbCurrency(doctor.consultation_fee_birr, locale)}</p>
           </div>
 
           {message && (
             <div
-              className={`p-3 rounded-md text-sm ${
-                message.includes("success")
-                  ? "bg-green-100 dark:bg-green-900 text-green-800 dark:text-green-200"
-                  : "bg-red-100 dark:bg-red-900 text-red-800 dark:text-red-200"
+              role="alert"
+              className={`p-3 rounded-lg border text-sm ${
+                isSuccessMessage
+                  ? "bg-success-surface border-status-completed-border text-success-foreground"
+                  : "bg-destructive-surface border-status-cancelled-border text-destructive"
               }`}
             >
               {message}
             </div>
           )}
 
-          <Button onClick={handleBook} disabled={isBooking || !selectedSlot} className="w-full" size="lg">
-            {isBooking ? "Booking..." : "Confirm Booking"}
+          <Button
+            onClick={() => void handleBook()}
+            disabled={!selectedSlot}
+            isLoading={isBooking}
+            loadingText={t("bookingInProgress")}
+            variant="secondary"
+            className="w-full"
+            size="lg"
+          >
+            {t("confirmBooking")}
           </Button>
         </CardContent>
       </Card>

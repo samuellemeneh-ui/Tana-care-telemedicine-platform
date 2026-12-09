@@ -1,128 +1,232 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import Image from "next/image"
+import Link from "next/link"
+import { useLocale, useTranslations } from "next-intl"
+import { BookOpen, Eye, Search } from "lucide-react"
 import { createClient } from "@/lib/supabase/client"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { PageHeader } from "@/components/ui/page-header"
+import { Card, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { FormField } from "@/components/ui/form-field"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { ARTICLE_CATEGORIES } from "@/lib/constants"
-import Link from "next/link"
+import { Badge } from "@/components/ui/badge"
+import { EmptyState } from "@/components/ui/empty-state"
+import { ErrorState } from "@/components/ui/error-state"
+import { Skeleton } from "@/components/ui/skeleton"
+import { ARTICLE_CATEGORIES, ARTICLE_CATEGORY_KEY_MAP } from "@/lib/constants"
+import { formatNumber } from "@/lib/format"
+
+interface ArticleItem {
+  id: string
+  title: string
+  slug: string
+  excerpt: string | null
+  category: string
+  featured_image_url: string | null
+  author_id: string | null
+  view_count: number | null
+  author_name?: string | null
+}
 
 export default function HealthArticlesPage() {
-  const [articles, setArticles] = useState<any[]>([])
+  const locale = useLocale()
+  const t = useTranslations("articles")
+  const tCat = useTranslations("articleCategories")
+  const tDoctors = useTranslations("doctors")
+  const tErrors = useTranslations("errors")
+
+  const [articles, setArticles] = useState<ArticleItem[]>([])
   const [isLoading, setIsLoading] = useState(true)
+  const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [searchTerm, setSearchTerm] = useState("")
   const [selectedCategory, setSelectedCategory] = useState("all")
+  const [reloadKey, setReloadKey] = useState(0)
+
+  const handleRetry = () => {
+    setIsLoading(true)
+    setErrorMessage(null)
+    setReloadKey((k) => k + 1)
+  }
+
+  const handleClearFilters = () => {
+    setSearchTerm("")
+    setSelectedCategory("all")
+  }
 
   useEffect(() => {
+    let active = true
+
     const loadArticles = async () => {
-      const supabase = createClient()
+      try {
+        const supabase = createClient()
 
-      const query = supabase
-        .from("health_articles")
-        .select("*,authors:author_id(first_name,last_name)")
-        .eq("is_published", true)
-        .order("published_at", { ascending: false })
+        const { data, error } = await supabase
+          .from("health_articles")
+          .select("*")
+          .eq("is_published", true)
+          .order("published_at", { ascending: false })
 
-      const { data, error } = await query
+        if (!active) return
+        if (error) throw error
 
-      if (!error) {
-        let filtered = data || []
+        let filtered = (data as ArticleItem[]) || []
+
+        const authorIds = Array.from(
+          new Set(filtered.map((a) => a.author_id).filter((id): id is string => Boolean(id))),
+        )
+        if (authorIds.length > 0) {
+          const { data: authors } = await supabase
+            .from("public_article_authors")
+            .select("id,first_name,last_name")
+            .in("id", authorIds)
+
+          const authorMap = new Map(
+            (authors || []).map((a) => [
+              a.id,
+              [a.first_name, a.last_name].filter(Boolean).join(" ") || t("editorialAuthor"),
+            ]),
+          )
+          filtered = filtered.map((article) => ({
+            ...article,
+            author_name: article.author_id ? authorMap.get(article.author_id) ?? null : null,
+          }))
+        }
 
         if (selectedCategory !== "all") {
           filtered = filtered.filter((a) => a.category === selectedCategory)
         }
 
-        if (searchTerm) {
+        if (searchTerm.trim()) {
+          const term = searchTerm.trim().toLowerCase()
           filtered = filtered.filter(
-            (a) =>
-              a.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-              a.excerpt.toLowerCase().includes(searchTerm.toLowerCase()),
+            (a) => a.title.toLowerCase().includes(term) || (a.excerpt ?? "").toLowerCase().includes(term),
           )
         }
 
         setArticles(filtered)
+        setErrorMessage(null)
+      } catch (err) {
+        if (active) {
+          setErrorMessage(err instanceof Error ? err.message : tErrors("loadArticlesFailed"))
+        }
+      } finally {
+        if (active) {
+          setIsLoading(false)
+        }
       }
-
-      setIsLoading(false)
     }
 
+    const delay = searchTerm.trim() ? 250 : 0
     const timer = setTimeout(() => {
-      loadArticles()
-    }, 300)
+      void loadArticles()
+    }, delay)
 
-    return () => clearTimeout(timer)
-  }, [searchTerm, selectedCategory])
+    return () => {
+      active = false
+      clearTimeout(timer)
+    }
+  }, [searchTerm, selectedCategory, reloadKey, t, tErrors])
 
   return (
     <div className="space-y-8">
-      <div>
-        <h1 className="text-3xl font-bold mb-2">Health & Wellness</h1>
-        <p className="text-muted-foreground">Read articles and tips to stay healthy</p>
-      </div>
+      <PageHeader title={t("title")} description={t("description")} />
 
       {/* Filters */}
-      <div className="flex flex-col md:flex-row gap-4">
-        <Input
-          placeholder="Search articles..."
-          value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
-          className="flex-1"
-        />
-        <Select value={selectedCategory} onValueChange={setSelectedCategory}>
-          <SelectTrigger className="w-full md:w-48">
-            <SelectValue placeholder="All Categories" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All Categories</SelectItem>
-            {ARTICLE_CATEGORIES.map((cat) => (
-              <SelectItem key={cat} value={cat}>
-                {cat}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+        <div className="md:col-span-2">
+          <Input
+            id="article-search"
+            label={t("searchLabel")}
+            placeholder={t("searchPlaceholder")}
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+          />
+        </div>
+        <FormField id="article-category" label={t("categoryLabel")}>
+          <Select value={selectedCategory} onValueChange={setSelectedCategory}>
+            <SelectTrigger id="article-category">
+              <SelectValue placeholder={t("allCategories")} />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{t("allCategories")}</SelectItem>
+              {ARTICLE_CATEGORIES.map((cat) => (
+                <SelectItem key={cat} value={cat}>
+                  {tCat(ARTICLE_CATEGORY_KEY_MAP[cat])}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </FormField>
       </div>
 
       {/* Articles Grid */}
       {isLoading ? (
-        <div className="text-center py-12">Loading articles...</div>
+        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6" aria-label={t("loadingAria")}>
+          <Skeleton className="h-80 w-full rounded-xl" />
+          <Skeleton className="h-80 w-full rounded-xl" />
+          <Skeleton className="h-80 w-full rounded-xl" />
+        </div>
+      ) : errorMessage ? (
+        <ErrorState title={t("loadErrorTitle")} message={errorMessage} onRetry={handleRetry} />
       ) : articles.length === 0 ? (
-        <div className="text-center py-12 text-muted-foreground">No articles found</div>
+        <EmptyState
+          icon={searchTerm || selectedCategory !== "all" ? Search : BookOpen}
+          title={t("emptyTitle")}
+          description={searchTerm || selectedCategory !== "all" ? t("emptyFilteredDesc") : t("emptyDefaultDesc")}
+          action={
+            searchTerm || selectedCategory !== "all" ? (
+              <Button variant="outline" onClick={handleClearFilters}>
+                {tDoctors("clearFilters")}
+              </Button>
+            ) : undefined
+          }
+        />
       ) : (
         <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {articles.map((article) => (
-            <Card key={article.id} className="hover:shadow-lg transition-shadow flex flex-col">
-              {article.featured_image_url && (
-                <div className="w-full h-48 bg-muted rounded-t-lg overflow-hidden">
-                  <img
-                    src={article.featured_image_url || "/placeholder.svg"}
-                    alt={article.title}
-                    className="w-full h-full object-cover"
-                  />
+          {articles.map((article) => {
+            const catKey = ARTICLE_CATEGORY_KEY_MAP[article.category]
+            const catLabel = catKey ? tCat(catKey) : article.category
+
+            return (
+              <Card key={article.id} interactive className="justify-between overflow-hidden pt-0">
+                <div>
+                  {article.featured_image_url && (
+                    <div className="relative w-full h-48 bg-muted overflow-hidden mb-5">
+                      <Image
+                        src={article.featured_image_url}
+                        alt={article.title}
+                        fill
+                        sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
+                        className="object-cover"
+                      />
+                    </div>
+                  )}
+                  <CardHeader className={article.featured_image_url ? "" : "pt-6"}>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <Badge variant="outline">{catLabel}</Badge>
+                      <span className="text-xs text-muted-foreground inline-flex items-center gap-1">
+                        <Eye className="size-3.5" aria-hidden="true" />
+                        {formatNumber(article.view_count ?? 0, locale)}
+                      </span>
+                    </div>
+                    <CardTitle className="line-clamp-2">{article.title}</CardTitle>
+                    <CardDescription className="line-clamp-2">{article.excerpt}</CardDescription>
+                  </CardHeader>
                 </div>
-              )}
-              <CardHeader className="flex-1">
-                <div className="flex items-start justify-between gap-2 mb-2">
-                  <div className="bg-primary/10 text-primary text-xs px-2 py-1 rounded">{article.category}</div>
-                  <span className="text-xs text-muted-foreground">{article.view_count} views</span>
-                </div>
-                <CardTitle className="line-clamp-2">{article.title}</CardTitle>
-                <CardDescription className="line-clamp-2">{article.excerpt}</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                {article.authors && (
-                  <p className="text-xs text-muted-foreground">
-                    By {article.authors.first_name} {article.authors.last_name}
-                  </p>
-                )}
-                <Button asChild className="w-full">
-                  <Link href={`/health-articles/${article.slug}`}>Read More</Link>
-                </Button>
-              </CardContent>
-            </Card>
-          ))}
+                <CardFooter className="flex-col items-stretch gap-3 pt-4 border-t border-border">
+                  {article.author_name && (
+                    <p className="text-xs text-muted-foreground">{t("byAuthor", { author: article.author_name })}</p>
+                  )}
+                  <Button asChild variant="secondary" className="w-full">
+                    <Link href={`/health-articles/${article.slug}`}>{t("readArticle")}</Link>
+                  </Button>
+                </CardFooter>
+              </Card>
+            )
+          })}
         </div>
       )}
     </div>

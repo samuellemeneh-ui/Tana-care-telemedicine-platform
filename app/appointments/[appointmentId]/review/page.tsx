@@ -1,46 +1,90 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import Link from "next/link"
 import { useParams, useRouter } from "next/navigation"
+import { useTranslations } from "next-intl"
+import { Star } from "lucide-react"
 import { createClient } from "@/lib/supabase/client"
+import { PageHeader } from "@/components/ui/page-header"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
+import { Textarea } from "@/components/ui/textarea"
+import { FormField } from "@/components/ui/form-field"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { EmptyState } from "@/components/ui/empty-state"
+import { ErrorState } from "@/components/ui/error-state"
+import { Skeleton } from "@/components/ui/skeleton"
+import { toast } from "@/components/ui/sonner"
+
+interface ReviewAppointment {
+  id: string
+  doctor_id: string
+  doctor_name: string
+}
 
 export default function ReviewPage() {
   const params = useParams()
   const router = useRouter()
   const appointmentId = params.appointmentId as string
 
-  const [appointment, setAppointment] = useState<any>(null)
+  const t = useTranslations("review")
+  const tCommon = useTranslations("common")
+  const tAppt = useTranslations("appointments")
+  const tErrors = useTranslations("errors")
+
+  const [appointment, setAppointment] = useState<ReviewAppointment | null>(null)
   const [rating, setRating] = useState("5")
   const [comment, setComment] = useState("")
   const [isAnonymous, setIsAnonymous] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [message, setMessage] = useState("")
+  const [isSuccessMessage, setIsSuccessMessage] = useState(false)
 
   useEffect(() => {
     const loadAppointment = async () => {
-      const supabase = createClient()
+      try {
+        const supabase = createClient()
 
-      const { data: apptData } = await supabase
-        .from("appointments")
-        .select("*,doctors:doctor_id(users:user_id(*))")
-        .eq("id", appointmentId)
-        .single()
+        const { data: apptData, error } = await supabase
+          .from("appointments")
+          .select("id,doctor_id")
+          .eq("id", appointmentId)
+          .maybeSingle()
 
-      setAppointment(apptData)
-      setIsLoading(false)
+        if (error) throw error
+
+        if (apptData) {
+          const { data: docProfile } = await supabase
+            .from("appointment_doctor_profiles")
+            .select("first_name,last_name")
+            .eq("id", apptData.doctor_id)
+            .maybeSingle()
+
+          setAppointment({
+            id: apptData.id,
+            doctor_id: apptData.doctor_id,
+            doctor_name: [docProfile?.first_name, docProfile?.last_name].filter(Boolean).join(" ") || "",
+          })
+        }
+      } catch (err) {
+        setLoadError(err instanceof Error ? err.message : tErrors("loadReviewFailed"))
+      } finally {
+        setIsLoading(false)
+      }
     }
 
-    loadAppointment()
-  }, [appointmentId])
+    void loadAppointment()
+  }, [appointmentId, tErrors])
 
   const handleSubmit = async () => {
     setIsSubmitting(true)
     setMessage("")
+    setIsSuccessMessage(false)
 
     try {
       const supabase = createClient()
@@ -48,105 +92,141 @@ export default function ReviewPage() {
         data: { user },
       } = await supabase.auth.getUser()
 
-      if (!user || !appointment) throw new Error("Invalid session")
+      if (!user || !appointment) throw new Error(tErrors("invalidSession"))
 
       const { error } = await supabase.from("reviews").insert({
         appointment_id: appointmentId,
         patient_id: user.id,
         doctor_id: appointment.doctor_id,
-        rating: Number.parseInt(rating),
+        rating: Number.parseInt(rating, 10),
         comment,
         is_anonymous: isAnonymous,
       })
 
       if (error) throw error
 
-      setMessage("Review submitted successfully!")
+      const successMsg = t("submitted")
+      toast.success(successMsg)
+      setIsSuccessMessage(true)
+      setMessage(successMsg)
       setTimeout(() => {
         router.push("/dashboard/appointments")
-      }, 2000)
+      }, 1500)
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Failed to submit review")
+      const msg = error instanceof Error ? error.message : tErrors("submitReviewFailed")
+      setIsSuccessMessage(false)
+      setMessage(msg)
+      toast.error(msg)
     } finally {
       setIsSubmitting(false)
     }
   }
 
-  if (isLoading) return <div>Loading...</div>
+  if (isLoading) {
+    return (
+      <div className="max-w-2xl mx-auto space-y-6">
+        <Skeleton className="h-10 w-56" />
+        <Skeleton className="h-80 w-full rounded-xl" />
+      </div>
+    )
+  }
+
+  if (loadError) {
+    return <ErrorState title={t("loadErrorTitle")} message={loadError} />
+  }
 
   if (!appointment) {
-    return <div>Appointment not found</div>
+    return (
+      <EmptyState
+        icon={Star}
+        title={t("notFoundTitle")}
+        description={t("notFoundDesc")}
+        action={
+          <Button asChild variant="outline">
+            <Link href="/dashboard/appointments">{tCommon("backToAppointments")}</Link>
+          </Button>
+        }
+      />
+    )
   }
 
   return (
-    <div className="max-w-2xl mx-auto">
+    <div className="max-w-2xl mx-auto space-y-6">
+      <PageHeader
+        title={t("title")}
+        description={t("description", { doctor: appointment.doctor_name || tAppt("roleDoctor") })}
+        backHref="/dashboard/appointments"
+        backLabel={tCommon("backToAppointments")}
+      />
+
       <Card>
         <CardHeader>
-          <CardTitle>Leave a Review</CardTitle>
-          <CardDescription>
-            Help us improve our service by sharing your feedback about Dr. {appointment.doctors.users.last_name}
-          </CardDescription>
+          <CardTitle>{t("cardTitle")}</CardTitle>
+          <CardDescription>{t("cardDescription")}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
-          <div className="space-y-2">
-            <Label>Rating</Label>
+          <FormField id="rating-select" label={t("ratingLabel")}>
             <Select value={rating} onValueChange={setRating}>
-              <SelectTrigger disabled={isSubmitting}>
+              <SelectTrigger id="rating-select" disabled={isSubmitting}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="5">5 Stars - Excellent</SelectItem>
-                <SelectItem value="4">4 Stars - Good</SelectItem>
-                <SelectItem value="3">3 Stars - Average</SelectItem>
-                <SelectItem value="2">2 Stars - Poor</SelectItem>
-                <SelectItem value="1">1 Star - Very Poor</SelectItem>
+                <SelectItem value="5">{t("rating5")}</SelectItem>
+                <SelectItem value="4">{t("rating4")}</SelectItem>
+                <SelectItem value="3">{t("rating3")}</SelectItem>
+                <SelectItem value="2">{t("rating2")}</SelectItem>
+                <SelectItem value="1">{t("rating1")}</SelectItem>
               </SelectContent>
             </Select>
-          </div>
+          </FormField>
 
-          <div className="space-y-2">
-            <Label>Your Comment</Label>
-            <textarea
-              className="w-full p-3 border border-border rounded-md"
-              rows={6}
-              value={comment}
-              onChange={(e) => setComment(e.target.value)}
-              placeholder="Share your experience with this doctor..."
-              disabled={isSubmitting}
-            />
-          </div>
+          <Textarea
+            id="review-comment"
+            label={t("commentLabel")}
+            rows={5}
+            value={comment}
+            onChange={(e) => setComment(e.target.value)}
+            placeholder={t("commentPlaceholder")}
+            disabled={isSubmitting}
+          />
 
-          <div className="flex items-center gap-2">
-            <input
-              type="checkbox"
+          <div className="flex items-center gap-3 min-h-11">
+            <Checkbox
               id="anonymous"
               checked={isAnonymous}
-              onChange={(e) => setIsAnonymous(e.target.checked)}
+              onCheckedChange={(checked) => setIsAnonymous(checked === true)}
               disabled={isSubmitting}
             />
             <Label htmlFor="anonymous" className="cursor-pointer">
-              Post this review anonymously
+              {t("anonymousLabel")}
             </Label>
           </div>
 
           {message && (
             <div
-              className={`p-3 rounded-md text-sm ${
-                message.includes("success")
-                  ? "bg-green-100 dark:bg-green-900 text-green-800 dark:text-green-200"
-                  : "bg-red-100 dark:bg-red-900 text-red-800 dark:text-red-200"
+              role="alert"
+              className={`p-3 rounded-lg border text-sm ${
+                isSuccessMessage
+                  ? "bg-success-surface border-status-completed-border text-success-foreground"
+                  : "bg-destructive-surface border-status-cancelled-border text-destructive"
               }`}
             >
               {message}
             </div>
           )}
 
-          <div className="flex gap-2">
-            <Button onClick={handleSubmit} disabled={isSubmitting} className="flex-1">
-              {isSubmitting ? "Submitting..." : "Submit Review"}
+          <div className="flex flex-col sm:flex-row gap-3">
+            <Button
+              onClick={() => void handleSubmit()}
+              isLoading={isSubmitting}
+              loadingText={tCommon("submitting")}
+              variant="secondary"
+              className="flex-1"
+            >
+              {t("submitButton")}
             </Button>
             <Button variant="outline" onClick={() => router.back()} disabled={isSubmitting} className="flex-1">
-              Cancel
+              {tCommon("cancel")}
             </Button>
           </div>
         </CardContent>

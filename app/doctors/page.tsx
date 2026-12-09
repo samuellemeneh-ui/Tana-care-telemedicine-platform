@@ -1,124 +1,153 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import { useTranslations } from "next-intl"
+import { Search, Stethoscope } from "lucide-react"
 import { createClient } from "@/lib/supabase/client"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Button } from "@/components/ui/button"
+import { PageHeader } from "@/components/ui/page-header"
 import { Input } from "@/components/ui/input"
+import { FormField } from "@/components/ui/form-field"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { DOCTOR_SPECIALIZATIONS } from "@/lib/constants"
-import Link from "next/link"
+import { Button } from "@/components/ui/button"
+import { EmptyState } from "@/components/ui/empty-state"
+import { ErrorState } from "@/components/ui/error-state"
+import { DoctorCard, DoctorCardSkeleton, type DoctorCardData } from "@/components/doctor-card"
+import { DOCTOR_SPECIALIZATIONS, SPECIALIZATION_KEY_MAP } from "@/lib/constants"
 
 export default function DoctorsPage() {
-  const [doctors, setDoctors] = useState<any[]>([])
+  const t = useTranslations("doctors")
+  const tSpec = useTranslations("specializations")
+  const tErrors = useTranslations("errors")
+
+  const [doctors, setDoctors] = useState<DoctorCardData[]>([])
   const [isLoading, setIsLoading] = useState(true)
+  const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [searchTerm, setSearchTerm] = useState("")
-  const [selectedSpec, setSelectedSpec] = useState("all") // Updated default value
+  const [selectedSpec, setSelectedSpec] = useState("all")
+  const [reloadKey, setReloadKey] = useState(0)
+
+  const handleRetry = () => {
+    setIsLoading(true)
+    setErrorMessage(null)
+    setReloadKey((k) => k + 1)
+  }
+
+  const handleClearFilters = () => {
+    setSearchTerm("")
+    setSelectedSpec("all")
+  }
 
   useEffect(() => {
+    let active = true
+
     const loadDoctors = async () => {
-      const supabase = createClient()
+      try {
+        const supabase = createClient()
 
-      let query = supabase
-        .from("doctors")
-        .select("*,users:user_id(first_name,last_name,profile_picture_url,bio)")
-        .eq("is_active", true)
-        .eq("is_verified", true)
-        .order("rating", { ascending: false })
+        let query = supabase.from("public_doctor_profiles").select("*").order("rating", { ascending: false })
 
-      if (selectedSpec !== "all") {
-        query = query.eq("specialization", selectedSpec)
-      }
+        if (selectedSpec !== "all") {
+          query = query.eq("specialization", selectedSpec)
+        }
 
-      const { data, error } = await query
+        const { data, error } = await query
+        if (!active) return
+        if (error) throw error
 
-      if (!error) {
-        let filteredDoctors = data || []
+        let filteredDoctors = (data as DoctorCardData[]) || []
 
-        if (searchTerm) {
+        if (searchTerm.trim()) {
+          const term = searchTerm.trim().toLowerCase()
           filteredDoctors = filteredDoctors.filter(
-            (doc: any) =>
-              doc.users.first_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-              doc.users.last_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-              doc.specialization.toLowerCase().includes(searchTerm.toLowerCase()),
+            (doc) =>
+              (doc.first_name ?? "").toLowerCase().includes(term) ||
+              (doc.last_name ?? "").toLowerCase().includes(term) ||
+              (doc.specialization ?? "").toLowerCase().includes(term),
           )
         }
 
         setDoctors(filteredDoctors)
+        setErrorMessage(null)
+      } catch (err) {
+        if (active) {
+          setErrorMessage(err instanceof Error ? err.message : tErrors("loadDoctorsFailed"))
+        }
+      } finally {
+        if (active) {
+          setIsLoading(false)
+        }
       }
-
-      setIsLoading(false)
     }
 
+    const delay = searchTerm.trim() ? 250 : 0
     const timer = setTimeout(() => {
-      loadDoctors()
-    }, 300)
+      void loadDoctors()
+    }, delay)
 
-    return () => clearTimeout(timer)
-  }, [searchTerm, selectedSpec])
+    return () => {
+      active = false
+      clearTimeout(timer)
+    }
+  }, [searchTerm, selectedSpec, reloadKey, tErrors])
 
   return (
     <div className="space-y-8">
-      <div>
-        <h1 className="text-3xl font-bold mb-2">Find a Doctor</h1>
-        <p className="text-muted-foreground">Browse verified healthcare professionals</p>
-      </div>
+      <PageHeader title={t("title")} description={t("description")} />
 
       {/* Filters */}
-      <div className="flex flex-col md:flex-row gap-4">
-        <Input
-          placeholder="Search by name or specialization..."
-          value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
-          className="flex-1"
-        />
-        <Select value={selectedSpec} onValueChange={setSelectedSpec}>
-          <SelectTrigger className="w-full md:w-64">
-            <SelectValue placeholder="All Specializations" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All Specializations</SelectItem> {/* Updated value prop */}
-            {DOCTOR_SPECIALIZATIONS.map((spec) => (
-              <SelectItem key={spec} value={spec}>
-                {spec}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+        <div className="md:col-span-2">
+          <Input
+            id="doctor-search"
+            label={t("searchLabel")}
+            placeholder={t("searchPlaceholder")}
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+          />
+        </div>
+        <FormField id="doctor-spec" label={t("specializationLabel")}>
+          <Select value={selectedSpec} onValueChange={setSelectedSpec}>
+            <SelectTrigger id="doctor-spec">
+              <SelectValue placeholder={t("allSpecializations")} />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{t("allSpecializations")}</SelectItem>
+              {DOCTOR_SPECIALIZATIONS.map((spec) => (
+                <SelectItem key={spec} value={spec}>
+                  {tSpec(SPECIALIZATION_KEY_MAP[spec])}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </FormField>
       </div>
 
       {/* Doctors Grid */}
       {isLoading ? (
-        <div className="text-center py-12">Loading doctors...</div>
+        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6" aria-label={t("loadingAria")}>
+          <DoctorCardSkeleton />
+          <DoctorCardSkeleton />
+          <DoctorCardSkeleton />
+        </div>
+      ) : errorMessage ? (
+        <ErrorState title={t("loadErrorTitle")} message={errorMessage} onRetry={handleRetry} />
       ) : doctors.length === 0 ? (
-        <div className="text-center py-12 text-muted-foreground">No doctors found matching your criteria</div>
+        <EmptyState
+          icon={searchTerm || selectedSpec !== "all" ? Search : Stethoscope}
+          title={t("emptyTitle")}
+          description={searchTerm || selectedSpec !== "all" ? t("emptyFilteredDesc") : t("emptyDefaultDesc")}
+          action={
+            searchTerm || selectedSpec !== "all" ? (
+              <Button variant="outline" onClick={handleClearFilters}>
+                {t("clearFilters")}
+              </Button>
+            ) : undefined
+          }
+        />
       ) : (
         <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {doctors.map((doctor: any) => (
-            <Card key={doctor.id} className="hover:shadow-lg transition-shadow cursor-pointer">
-              <CardHeader>
-                <div className="flex items-start justify-between">
-                  <div>
-                    <CardTitle>Dr. {doctor.users.last_name}</CardTitle>
-                    <CardDescription>{doctor.specialization}</CardDescription>
-                  </div>
-                  {doctor.rating && <div className="text-lg font-semibold">{doctor.rating.toFixed(1)}★</div>}
-                </div>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="space-y-2 text-sm">
-                  <p className="text-muted-foreground">Experience: {doctor.experience_years} years</p>
-                  <p className="text-muted-foreground">Consultations: {doctor.total_consultations}</p>
-                  <p className="font-semibold text-primary">Br {doctor.consultation_fee_birr} per consultation</p>
-                </div>
-
-                {doctor.users.bio && <p className="text-sm text-muted-foreground line-clamp-2">{doctor.users.bio}</p>}
-
-                <Button asChild className="w-full">
-                  <Link href={`/doctors/${doctor.id}/book`}>Book Appointment</Link>
-                </Button>
-              </CardContent>
-            </Card>
+          {doctors.map((doctor) => (
+            <DoctorCard key={doctor.id} doctor={doctor} />
           ))}
         </div>
       )}

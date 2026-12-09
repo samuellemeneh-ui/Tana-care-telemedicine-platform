@@ -1,29 +1,39 @@
 "use client"
 
 import type React from "react"
-
+import { Suspense, useState } from "react"
+import Link from "next/link"
+import { useRouter, useSearchParams } from "next/navigation"
+import { useLocale, useTranslations } from "next-intl"
 import { createClient } from "@/lib/supabase/client"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
+import { FormField } from "@/components/ui/form-field"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { useRouter, useSearchParams } from "next/navigation"
-import { useState } from "react"
+import { Skeleton } from "@/components/ui/skeleton"
 
-export default function SignUpPage() {
+type SignupRole = "patient" | "doctor"
+
+function SignUpForm() {
+  const t = useTranslations("auth")
+  const tCommon = useTranslations("common")
+  const tValidation = useTranslations("validation")
+  const tErrors = useTranslations("errors")
+  const locale = useLocale()
+  const router = useRouter()
+  const searchParams = useSearchParams()
+  const typeParam = searchParams.get("type")
+  const initialRole: SignupRole = typeParam === "doctor" ? "doctor" : "patient"
+
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [repeatPassword, setRepeatPassword] = useState("")
   const [firstName, setFirstName] = useState("")
   const [lastName, setLastName] = useState("")
-  const [userType, setUserType] = useState("patient")
+  const [userType, setUserType] = useState<SignupRole>(initialRole)
   const [error, setError] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
-  const router = useRouter()
-  const searchParams = useSearchParams()
-
-  const defaultType = searchParams.get("type") || "patient"
 
   const handleSignUp = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -32,164 +42,175 @@ export default function SignUpPage() {
     setError(null)
 
     if (password !== repeatPassword) {
-      setError("Passwords do not match")
+      setError(tValidation("passwordsDoNotMatch"))
       setIsLoading(false)
       return
     }
 
     if (password.length < 8) {
-      setError("Password must be at least 8 characters")
+      setError(tValidation("passwordMinLength"))
       setIsLoading(false)
       return
     }
+
+    const safeRole: SignupRole = userType === "doctor" ? "doctor" : "patient"
+
+    const baseRedirect = process.env.NEXT_PUBLIC_DEV_SUPABASE_REDIRECT_URL?.replace(/\/$/, "")
+    const emailRedirectTo = baseRedirect
+      ? baseRedirect.endsWith("/auth/callback")
+        ? baseRedirect
+        : `${baseRedirect}/auth/callback`
+      : `${window.location.origin}/auth/callback`
 
     try {
       const { error: signUpError } = await supabase.auth.signUp({
         email,
         password,
         options: {
-          emailRedirectTo:
-            process.env.NEXT_PUBLIC_DEV_SUPABASE_REDIRECT_URL || `${window.location.origin}/auth/callback`,
+          emailRedirectTo,
           data: {
-            user_type: userType,
-            first_name: firstName,
-            last_name: lastName,
+            user_type: safeRole,
+            first_name: firstName.trim(),
+            last_name: lastName.trim(),
+            preferred_language: locale,
           },
         },
       })
 
       if (signUpError) throw signUpError
       router.push("/auth/sign-up-success")
-    } catch (error: unknown) {
-      setError(error instanceof Error ? error.message : "Sign up failed")
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : tErrors("signUpFailed"))
     } finally {
       setIsLoading(false)
     }
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-background to-muted">
-      <div className="w-full max-w-md">
-        <Card className="border-border/50">
-          <CardHeader className="space-y-2">
-            <div className="flex items-center gap-2 mb-4">
-              <div className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center">
-                <span className="text-white font-bold">T</span>
-              </div>
-              <CardTitle className="text-2xl">TanaCare</CardTitle>
-            </div>
-            <CardDescription>Create your account to get started</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleSignUp} className="space-y-4">
-              <div className="grid grid-cols-2 gap-2">
-                <div className="space-y-2">
-                  <Label htmlFor="firstName">First Name</Label>
-                  <Input
-                    id="firstName"
-                    placeholder="John"
-                    required
-                    value={firstName}
-                    onChange={(e) => setFirstName(e.target.value)}
-                    disabled={isLoading}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="lastName">Last Name</Label>
-                  <Input
-                    id="lastName"
-                    placeholder="Doe"
-                    required
-                    value={lastName}
-                    onChange={(e) => setLastName(e.target.value)}
-                    disabled={isLoading}
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="userType">Account Type</Label>
-                <Select value={userType} onValueChange={setUserType}>
-                  <SelectTrigger disabled={isLoading}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="patient">Patient</SelectItem>
-                    <SelectItem value="doctor">Healthcare Provider</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="email">Email</Label>
-                <Input
-                  id="email"
-                  type="email"
-                  placeholder="user@example.com"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  disabled={isLoading}
-                />
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="password">Password</Label>
-                <Input
-                  id="password"
-                  type="password"
-                  placeholder="At least 8 characters"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  disabled={isLoading}
-                />
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="repeatPassword">Confirm Password</Label>
-                <Input
-                  id="repeatPassword"
-                  type="password"
-                  required
-                  value={repeatPassword}
-                  onChange={(e) => setRepeatPassword(e.target.value)}
-                  disabled={isLoading}
-                />
-              </div>
-
-              {error && (
-                <div className="p-3 rounded-md bg-destructive/10 border border-destructive/20 text-sm text-destructive">
-                  {error}
-                </div>
-              )}
-
-              <Button type="submit" className="w-full" disabled={isLoading}>
-                {isLoading ? "Creating account..." : "Create Account"}
-              </Button>
-
-              <div className="relative my-4">
-                <div className="absolute inset-0 flex items-center">
-                  <div className="w-full border-t border-border"></div>
-                </div>
-                <div className="relative flex justify-center text-xs uppercase">
-                  <span className="bg-card px-2 text-muted-foreground">Already have an account?</span>
-                </div>
-              </div>
-
-              <Button
-                type="button"
-                variant="outline"
-                className="w-full bg-transparent"
-                onClick={() => router.push("/auth/login")}
+    <div className="max-w-md mx-auto px-4 py-10 sm:py-14">
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-2xl">{t("signUpTitle")}</CardTitle>
+          <CardDescription>{t("signUpDescription")}</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={handleSignUp} className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Input
+                id="firstName"
+                label={t("firstNameLabel")}
+                placeholder={t("firstNamePlaceholder")}
+                required
+                value={firstName}
+                onChange={(e) => setFirstName(e.target.value)}
                 disabled={isLoading}
+              />
+              <Input
+                id="lastName"
+                label={t("lastNameLabel")}
+                placeholder={t("lastNamePlaceholder")}
+                required
+                value={lastName}
+                onChange={(e) => setLastName(e.target.value)}
+                disabled={isLoading}
+              />
+            </div>
+
+            <FormField id="userType" label={t("accountTypeLabel")} required>
+              <Select
+                value={userType}
+                onValueChange={(value) => setUserType(value === "doctor" ? "doctor" : "patient")}
               >
-                Sign In
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
-      </div>
+                <SelectTrigger id="userType" disabled={isLoading}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="patient">{t("rolePatient")}</SelectItem>
+                  <SelectItem value="doctor">{t("roleDoctor")}</SelectItem>
+                </SelectContent>
+              </Select>
+            </FormField>
+
+            <Input
+              id="email"
+              label={t("emailLabel")}
+              type="email"
+              placeholder={t("emailPlaceholder")}
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              disabled={isLoading}
+            />
+
+            <Input
+              id="password"
+              label={t("passwordLabel")}
+              type="password"
+              placeholder={t("passwordPlaceholder")}
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              disabled={isLoading}
+            />
+
+            <Input
+              id="repeatPassword"
+              label={t("confirmPasswordLabel")}
+              type="password"
+              required
+              value={repeatPassword}
+              onChange={(e) => setRepeatPassword(e.target.value)}
+              disabled={isLoading}
+            />
+
+            {error && (
+              <div
+                role="alert"
+                className="p-3 rounded-lg bg-destructive-surface border border-status-cancelled-border text-sm text-destructive"
+              >
+                {error}
+              </div>
+            )}
+
+            <Button
+              type="submit"
+              variant="secondary"
+              className="w-full"
+              isLoading={isLoading}
+              loadingText={tCommon("creating")}
+            >
+              {t("createAccountButton")}
+            </Button>
+
+            <div className="relative my-2">
+              <div className="absolute inset-0 flex items-center">
+                <div className="w-full border-t border-border" />
+              </div>
+              <div className="relative flex justify-center text-xs uppercase">
+                <span className="bg-card px-2 text-muted-foreground">{t("alreadyHaveAccount")}</span>
+              </div>
+            </div>
+
+            <Button asChild type="button" variant="outline" className="w-full">
+              <Link href="/auth/login">{t("signInButton")}</Link>
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
     </div>
+  )
+}
+
+export default function SignUpPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="max-w-md mx-auto px-4 py-16">
+          <Skeleton className="h-[32rem] w-full rounded-xl" />
+        </div>
+      }
+    >
+      <SignUpForm />
+    </Suspense>
   )
 }

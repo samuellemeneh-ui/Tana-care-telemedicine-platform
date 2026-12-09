@@ -61,19 +61,29 @@ A comprehensive web-based telemedicine platform designed to bridge healthcare ac
 │   │   ├── appointments/
 │   │   └── medical-history/
 │   ├── doctors/                # Doctor browsing & booking
-│   ├── health-articles/        # Health education hub
+│   ├── health-articles/        # Health education hub & [slug] detail pages
+│   ├── admin/                  # Admin verification & moderation console
+│   ├── api/                    # REST API Route Handlers (Zod-validated)
 │   └── appointments/           # Consultation rooms
 ├── lib/
 │   ├── supabase/               # Supabase client setup
-│   ├── api/                    # API utilities
+│   ├── api/                    # API utilities, HTTP helpers & booking service
+│   ├── booking.ts              # UTC/Africa/Addis_Ababa slot & status transition logic
 │   ├── types/                  # TypeScript types
 │   └── constants.ts            # App constants
 ├── components/
 │   └── ui/                     # shadcn components
 ├── scripts/
 │   ├── 001_create_tables.sql   # Database schema
-│   └── 002_create_profile_trigger.sql
-└── middleware.ts               # Auth middleware
+│   ├── 002_create_profile_trigger.sql
+│   ├── 003_foundation_auth_rls.sql
+│   ├── 004_fix_rls_recursion.sql
+│   ├── 005_user_preferences.sql
+│   ├── 006_phase2_core_flows.sql
+│   └── check-i18n.mjs          # Locale key parity & hardcoded UI string check
+├── i18n/                       # next-intl cookie locale config & request loader
+├── messages/                   # Translation dictionaries (en, am, om)
+└── proxy.ts                    # Auth session & route protection proxy
 \`\`\`
 
 ## Database Schema
@@ -115,13 +125,17 @@ npm install
 - Run database migration scripts in order:
   - `001_create_tables.sql`
   - `002_create_profile_trigger.sql`
+  - `003_foundation_auth_rls.sql`
+  - `004_fix_rls_recursion.sql`
+  - `005_user_preferences.sql`
+  - `006_phase2_core_flows.sql`
 
 4. **Configure environment variables**
-Create a `.env.local` file:
+Copy `.env.example` to `.env.local` and fill in your Supabase keys:
 \`\`\`
 NEXT_PUBLIC_SUPABASE_URL=your_supabase_url
 NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
-NEXT_PUBLIC_DEV_SUPABASE_REDIRECT_URL=http://localhost:3000
+NEXT_PUBLIC_DEV_SUPABASE_REDIRECT_URL=http://localhost:3000/auth/callback
 \`\`\`
 
 5. **Run the development server**
@@ -145,25 +159,44 @@ The database schema is version-controlled in the `scripts/` folder:
    - Auto-creates user profiles on signup
    - Captures user metadata
 
+3. **003_foundation_auth_rls.sql**
+   - Enforces `patient`/`doctor`-only self-signup and blocks client role escalation to `admin`
+   - Auto-creates `doctors` rows on doctor signup
+   - Adds `UPDATE`/`DELETE` RLS policies on `doctor_availability` and `medical_history`, and `INSERT`/`UPDATE`/`DELETE` on `prescriptions`
+   - Adds safe public views (`public_doctor_profiles`, `appointment_doctor_profiles`, `public_article_authors`) so emails and phone numbers stay private
+
+4. **004_fix_rls_recursion.sql**
+   - Breaks the RLS policy loop between `public.users` and `public.appointments` using narrow `SECURITY DEFINER` boolean helper functions (`is_admin`, `is_doctor_for_patient`, `is_appointment_participant`, `is_doctor_appointment_for_patient`) with `EXECUTE` revoked from `anon`
+
+5. **005_user_preferences.sql**
+   - Adds `preferred_language` (`en`, `am`, `om`) and `preferred_theme` (`light`, `dark`, `system`) to `public.users` with self-update RLS policies and signup metadata support
+
+6. **006_phase2_core_flows.sql**
+   - Adds `scheduled_start_utc` / `scheduled_end_utc` (`timestamptz`) on `public.appointments` with `Africa/Addis_Ababa` backfill and partial unique indexes preventing double-booking
+   - Updates appointment statuses (`pending`, `confirmed`, `scheduled`, `ongoing`, `completed`, `cancelled`, `no-show`)
+   - Adds `verification_status`, `verification_notes`, and `submitted_for_verification_at` to `public.doctors` and tightens doctor trigger protections
+   - Adds `increment_article_view(p_slug text)` RPC for atomic view counting
+
 To run migrations, execute the SQL files in order using the Supabase SQL editor or programmatically.
 
 ## API Routes & Server Actions
 
 ### Doctors API
-- `GET /api/doctors` - List all verified doctors
-- `GET /api/doctors/:id` - Get doctor details
-- `POST /api/doctors` - Create doctor profile
-- `PUT /api/doctors/:id` - Update doctor profile
+- `GET /api/doctors` - List verified doctors (`specialization`, `search`, `page`, `limit`)
+- `GET /api/doctors/:doctorId` - Get verified doctor details, availability, and reviews
+- `POST /api/doctors` - Create or submit doctor profile (`doctor` role required)
+- `PUT /api/doctors/:doctorId` - Update own doctor profile
 
 ### Appointments API
-- `GET /api/appointments` - List user appointments
-- `POST /api/appointments` - Create appointment
-- `GET /api/appointments/:id` - Get appointment details
-- `PUT /api/appointments/:id` - Update appointment
+- `GET /api/appointments` - List authenticated user's appointments (`status`, `page`, `limit`)
+- `POST /api/appointments` - Book appointment (UTC + `Africa/Addis_Ababa` validation and double-booking protection)
+- `GET /api/appointments/:appointmentId` - Get appointment details (participant or admin only)
+- `PUT /api/appointments/:appointmentId` - Update appointment status (`pending`, `confirmed`, `completed`, `cancelled`, `no-show`) or consultation notes
+- `GET /api/appointments/slots/:doctorId?date=YYYY-MM-DD` - Get available `Africa/Addis_Ababa` slots and UTC windows
 
 ### Health Articles API
-- `GET /api/health-articles` - List published articles
-- `GET /api/health-articles/:slug` - Get article content
+- `GET /api/health-articles` - List published articles (`category`, `search`, `page`, `limit`)
+- `GET /api/health-articles/:slug` - Get published article content and increment `view_count`
 
 ## Authentication Flow
 

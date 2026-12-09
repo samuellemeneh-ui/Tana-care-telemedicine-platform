@@ -7,10 +7,7 @@ export async function getDoctors(filters?: {
 }) {
   const supabase = await createClient()
 
-  let query = supabase
-    .from("doctors")
-    .select("*,users:user_id(first_name,last_name,profile_picture_url)")
-    .eq("is_active", true)
+  let query = supabase.from("public_doctor_profiles").select("*")
 
   if (filters?.specialization) {
     query = query.eq("specialization", filters.specialization)
@@ -30,8 +27,8 @@ export async function getDoctorById(doctorId: string) {
   const supabase = await createClient()
 
   const { data, error } = await supabase
-    .from("doctors")
-    .select("*,users:user_id(first_name,last_name,profile_picture_url,bio)")
+    .from("public_doctor_profiles")
+    .select("*")
     .eq("id", doctorId)
     .single()
 
@@ -90,10 +87,9 @@ export async function setDoctorAvailability(
 ) {
   const supabase = await createClient()
 
-  // Delete existing availability
-  await supabase.from("doctor_availability").delete().eq("doctor_id", doctorId)
+  const { error: deleteError } = await supabase.from("doctor_availability").delete().eq("doctor_id", doctorId)
+  if (deleteError) throw deleteError
 
-  // Insert new availability
   const { data, error } = await supabase
     .from("doctor_availability")
     .insert(
@@ -123,7 +119,7 @@ export async function getDoctorStats(doctorId: string) {
 
   const avgRating =
     ratings && ratings.length > 0
-      ? (ratings.reduce((sum: number, r) => sum + r.rating, 0) / ratings.length).toFixed(2)
+      ? (ratings.reduce((sum: number, r: { rating: number }) => sum + r.rating, 0) / ratings.length).toFixed(2)
       : "0.00"
 
   return {
